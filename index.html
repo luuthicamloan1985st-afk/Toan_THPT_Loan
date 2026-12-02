@@ -668,6 +668,16 @@
               </select>
             </div>
 
+            <div class="flex items-center gap-1.5">
+              <span class="font-semibold text-slate-600">Tốc độ đọc:</span>
+              <select id="tts-rate" onchange="updateVoiceSelection()" class="bg-white border border-slate-300 rounded px-2 py-1 font-semibold">
+                <option value="0.65">0.65x (Rất chậm)</option>
+                <option value="0.76" selected>0.76x (Chậm, dễ nghe)</option>
+                <option value="0.86">0.86x (Vừa phải)</option>
+                <option value="1">1.0x (Chuẩn)</option>
+              </select>
+            </div>
+
             <div class="flex flex-wrap items-center gap-2 ml-auto">
               <button onclick="exportVocabHTML()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-1.5 rounded-lg flex items-center gap-1">
                 <span>&#127760;</span> Xuất HTML từ vựng (có đọc, phiên âm)
@@ -3139,20 +3149,60 @@ if (window.speechSynthesis) {
   loadVoices();
 }
 
+function pickBestEnglishVoice(accent, gender) {
+  if (!Array.isArray(availableVoices) || availableVoices.length === 0) return null;
+  const normAcc = (accent || "en-US").toLowerCase();
+  const regTag = normAcc.split("-")[1] || "us";
+  const pool = availableVoices.filter(v => {
+    const l = (v.lang || "").toLowerCase().replace("_", "-");
+    return l.startsWith("en");
+  });
+  if (pool.length === 0) return null;
+
+  const femaleRe = /aria|jenny|sonia|libby|samantha|ava|allison|claire|michelle|google us english|google uk english female|natural.*female|female/i;
+  const maleRe = /guy|ryan|daniel|christopher|thomas|arthur|google uk english male|natural.*male|male/i;
+  const roboticRe = /david|zira|hazel|espeak/i;
+
+  const scored = pool.map(v => {
+    let score = 0;
+    const l = (v.lang || "").toLowerCase().replace("_", "-");
+    const n = v.name || "";
+    if (l === normAcc) score += 20;
+    else if (l.includes("-" + regTag)) score += 12;
+
+    if (/natural|neural|online|google|siri|premium|enhanced/i.test(n)) score += 18;
+    if (gender === "female") {
+      if (femaleRe.test(n)) score += 15;
+      if (maleRe.test(n) && !femaleRe.test(n)) score -= 12;
+    } else {
+      if (maleRe.test(n)) score += 15;
+      if (femaleRe.test(n) && !maleRe.test(n)) score -= 12;
+    }
+    if (roboticRe.test(n)) score -= 6;
+    return { voice: v, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.voice || pool[0];
+}
+
+function getSpeechRate() {
+  const sel = document.getElementById("tts-rate")?.value;
+  const parsed = parseFloat(sel);
+  return Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 1.2 ? parsed : 0.76;
+}
+
 function updateVoiceSelection() {
   const accent = document.getElementById("tts-accent")?.value || "en-US";
   const gender = document.getElementById("tts-gender")?.value || "female";
+  const rate = getSpeechRate();
   const label = document.getElementById("active-voice-name");
   if (!label) return;
 
-  const matching = availableVoices.filter(v => v.lang.includes(accent.split("-")[1]) || v.lang.startsWith("en"));
-  let chosen = matching[0];
-  if (gender === "female") {
-    chosen = matching.find(v => /Zira|Aria|Jenny|Hazel|Female|Google US English|Samantha/i.test(v.name)) || matching[0];
-  } else {
-    chosen = matching.find(v => /David|Guy|Christopher|Male|Google UK English Male|Daniel/i.test(v.name)) || matching[0];
-  }
-  label.textContent = chosen ? `${chosen.name} (${chosen.lang})` : `${accent} (${gender === "female" ? "Female" : "Male"})`;
+  const chosen = pickBestEnglishVoice(accent, gender);
+  label.textContent = chosen
+    ? `${chosen.name} (${chosen.lang}) · Tốc độ ${rate}x`
+    : `${accent} (${gender === "female" ? "Female" : "Male"}) · Tốc độ ${rate}x`;
 }
 
 function speakText(text) {
@@ -3161,19 +3211,16 @@ function speakText(text) {
     return;
   }
   window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(text);
+  const cleanText = String(text || "").replace(/\s+/g, " ").trim();
+  if (!cleanText) return;
+  const utter = new SpeechSynthesisUtterance(cleanText);
   const accent = document.getElementById("tts-accent")?.value || "en-US";
   const gender = document.getElementById("tts-gender")?.value || "female";
   utter.lang = accent;
-  utter.rate = 0.94;
+  utter.rate = getSpeechRate();
+  utter.pitch = gender === "female" ? 1.03 : 0.94;
 
-  const matching = availableVoices.filter(v => v.lang.replace("_", "-").includes(accent) || v.lang.startsWith("en"));
-  let chosen = null;
-  if (gender === "female") {
-    chosen = matching.find(v => /Zira|Aria|Jenny|Hazel|Female|Google US English|Samantha/i.test(v.name));
-  } else {
-    chosen = matching.find(v => /David|Guy|Christopher|Male|Google UK English Male|Daniel/i.test(v.name));
-  }
+  const chosen = pickBestEnglishVoice(accent, gender);
   if (chosen) utter.voice = chosen;
   window.speechSynthesis.speak(utter);
 }
@@ -4216,6 +4263,7 @@ function exportSlidesHTML() {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(SLIDES[idx].speakEn || SLIDES[idx].enSpeak || SLIDES[idx].subtitle || '');
       u.lang = 'en-US';
+      u.rate = 0.76;
       window.speechSynthesis.speak(u);
     }
     document.addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); });
